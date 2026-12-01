@@ -58,13 +58,10 @@ namespace cppmicroservices
             std::shared_ptr<ComponentInstance> Activate(ComponentConfigurationImpl& mgr,
                                                         cppmicroservices::Bundle const& clientBundle) override;
             /**
-             * Modifying properties while the component is in the REGISTERED_STATE state is a no-op
+             * Refresh the registered service properties while remaining SATISFIED.
+             * There is no component instance to notify until activation.
              */
-            bool
-            Modified(ComponentConfigurationImpl& /*mgr*/) override
-            {
-                return true;
-            };
+            bool Modified(ComponentConfigurationImpl& mgr) override;
             /**
              * Method blocks the current thread until the stored future is ready
              */

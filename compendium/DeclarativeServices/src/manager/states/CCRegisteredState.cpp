@@ -39,6 +39,13 @@ namespace cppmicroservices
 
         CCRegisteredState::CCRegisteredState(std::shared_future<void> blockUntil) : ready(std::move(blockUntil)) {}
 
+        bool
+        CCRegisteredState::Modified(ComponentConfigurationImpl& mgr)
+        {
+            mgr.SetRegistrationProperties();
+            return true;
+        }
+
         std::shared_ptr<ComponentInstance>
         CCRegisteredState::Activate(ComponentConfigurationImpl& mgr, cppmicroservices::Bundle const& clientBundle)
         {

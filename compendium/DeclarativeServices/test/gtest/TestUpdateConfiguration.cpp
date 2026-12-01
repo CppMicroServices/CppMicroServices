@@ -402,6 +402,66 @@ namespace test
     }
 
     /**
+     * Verify that deleting a configuration with configuration-policy optional
+     * updates the active instance and the registered service properties.
+     * With a Modified method, the component stays ACTIVE.
+     */
+    TEST_F(tServiceComponent, testDeleteConfig_OptionalPolicy_Modified)
+    {
+        std::string componentName = "sample::ServiceComponentCA01";
+        cppmicroservices::Bundle testBundle = StartTestBundle("TestBundleDSCA01");
+
+        scr::dto::ComponentDescriptionDTO compDescDTO;
+        auto compConfigs = GetComponentConfigs(testBundle, componentName, compDescDTO);
+        EXPECT_EQ(compConfigs.size(), 1ul) << "One default config expected";
+        ASSERT_EQ(compConfigs.at(0).state, scr::dto::ComponentState::SATISFIED)
+            << "Component state should be SATISFIED";
+
+        auto service = GetInstance<test::CAInterface>();
+        ASSERT_TRUE(service) << "GetService failed for CAInterface";
+
+        auto configAdminService = GetInstance<cppmicroservices::service::cm::ConfigurationAdmin>();
+        ASSERT_TRUE(configAdminService) << "GetService failed for ConfigurationAdmin";
+
+        auto configObject = configAdminService->GetConfiguration(componentName);
+        cppmicroservices::AnyMap props(cppmicroservices::AnyMap::UNORDERED_MAP_CASEINSENSITIVE_KEYS);
+        std::string const instanceId { "instance1" };
+        props["uniqueProp"] = instanceId;
+        auto fut = configObject->Update(props);
+        fut.get();
+
+        auto serviceProps = service->GetProperties();
+        auto uniqueProp = serviceProps.find("uniqueProp");
+        ASSERT_TRUE(uniqueProp != serviceProps.end()) << "uniqueProp not found in constructed instance";
+        EXPECT_EQ(uniqueProp->second, instanceId);
+
+        auto sRef = context.GetServiceReference<test::CAInterface>();
+        ASSERT_TRUE(static_cast<bool>(sRef));
+        ASSERT_FALSE(sRef.GetProperty("uniqueProp").Empty())
+            << "Registered service properties should include uniqueProp after update";
+        EXPECT_EQ(cppmicroservices::any_cast<std::string>(sRef.GetProperty("uniqueProp")), instanceId);
+
+        fut = configObject->Remove();
+        fut.get();
+
+        // The instance must drop the deleted configuration's values without being
+        // deactivated, and the registered service properties must be updated too.
+        serviceProps = service->GetProperties();
+        EXPECT_TRUE(serviceProps.find("uniqueProp") == serviceProps.end())
+            << "uniqueProp should be removed after the configuration is deleted";
+
+        sRef = context.GetServiceReference<test::CAInterface>();
+        ASSERT_TRUE(static_cast<bool>(sRef));
+        EXPECT_TRUE(sRef.GetProperty("uniqueProp").Empty())
+            << "Registered service properties should no longer include uniqueProp";
+
+        compConfigs = GetComponentConfigs(testBundle, componentName, compDescDTO);
+        EXPECT_EQ(compConfigs.size(), 1ul) << "One default config expected";
+        ASSERT_EQ(compConfigs.at(0).state, scr::dto::ComponentState::ACTIVE)
+            << "Component state should remain ACTIVE after optional configuration deletion";
+    }
+
+    /**
      * Verify that DS component is deactivated and reactivated with the new configuration,
      * when Modified method throws an exception, while updating a service's configuration.
      */

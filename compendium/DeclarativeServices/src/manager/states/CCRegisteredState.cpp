@@ -24,6 +24,7 @@
 #include "../ComponentConfigurationImpl.hpp"
 #include "CCActiveState.hpp"
 #include "CCUnsatisfiedReferenceState.hpp"
+#include "cppmicroservices/detail/ScopeGuard.h"
 
 namespace cppmicroservices
 {
@@ -42,7 +43,36 @@ namespace cppmicroservices
         bool
         CCRegisteredState::Modified(ComponentConfigurationImpl& mgr)
         {
-            mgr.SetRegistrationProperties();
+            auto logger = mgr.GetLogger();
+            if (latch.CountUp())
+            {
+                detail::ScopeGuard sg(
+                    [this, logger]()
+                    {
+                        try
+                        {
+                            latch.CountDown();
+                        }
+                        catch (...)
+                        {
+                            logger->Log(cppmicroservices::logservice::SeverityLevel::LOG_ERROR,
+                                        "latch.CountDown() threw an exception during "
+                                        "LatchScopeGuard cleanup in CCRegisteredState::Modified.",
+                                        std::current_exception());
+                        }
+                    });
+
+                std::lock_guard<std::recursive_mutex> lock(oneAtATimeMutex);
+                // If activation or deactivation won the race, skip the refresh.
+                // CCActiveState::Activate already updates registration properties
+                // after construction; after deactivation the latch Wait in
+                // WaitForTransitionTask happens before UnregisterService.
+                if (mgr.GetState()->GetValue() != service::component::runtime::dto::ComponentState::SATISFIED)
+                {
+                    return true;
+                }
+                mgr.SetRegistrationProperties();
+            }
             return true;
         }
 
@@ -60,6 +90,9 @@ namespace cppmicroservices
 
             if (success)
             {
+                // Wait for any in-flight Modified on this state to finish so it
+                // cannot SetRegistrationProperties concurrently with Activate.
+                currState->WaitForTransitionTask();
                 auto instance = activeState->Activate(mgr, clientBundle);
                 if (!instance)
                 {

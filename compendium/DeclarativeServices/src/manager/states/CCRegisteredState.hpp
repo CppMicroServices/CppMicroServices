@@ -24,6 +24,7 @@
 #define CCRegisteredState_hpp
 
 #include "CCSatisfiedState.hpp"
+#include "cppmicroservices/detail/CounterLatch.h"
 
 using cppmicroservices::service::component::runtime::dto::ComponentState;
 
@@ -63,16 +64,19 @@ namespace cppmicroservices
              */
             bool Modified(ComponentConfigurationImpl& mgr) override;
             /**
-             * Method blocks the current thread until the stored future is ready
+             * Wait until registration has finished and any in-flight Modified
+             * calls have released the registration.
              */
             void
             WaitForTransitionTask() override
             {
                 ready.get();
+                latch.Wait();
             }
 
           private:
             std::shared_future<void> ready;
+            detail::CounterLatch latch;
         };
     } // namespace scrimpl
 } // namespace cppmicroservices

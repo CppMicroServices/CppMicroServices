@@ -90,9 +90,6 @@ namespace cppmicroservices
 
             if (success)
             {
-                // Wait for any in-flight Modified on this state to finish so it
-                // cannot SetRegistrationProperties concurrently with Activate.
-                currState->WaitForTransitionTask();
                 auto instance = activeState->Activate(mgr, clientBundle);
                 if (!instance)
                 {

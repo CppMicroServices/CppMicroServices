@@ -24,6 +24,7 @@
 #include "../ComponentConfigurationImpl.hpp"
 #include "CCActiveState.hpp"
 #include "CCUnsatisfiedReferenceState.hpp"
+#include "cppmicroservices/detail/ScopeGuard.h"
 
 namespace cppmicroservices
 {
@@ -38,6 +39,42 @@ namespace cppmicroservices
         }
 
         CCRegisteredState::CCRegisteredState(std::shared_future<void> blockUntil) : ready(std::move(blockUntil)) {}
+
+        bool
+        CCRegisteredState::Modified(ComponentConfigurationImpl& mgr)
+        {
+            auto logger = mgr.GetLogger();
+            if (latch.CountUp())
+            {
+                detail::ScopeGuard sg(
+                    [this, logger]()
+                    {
+                        try
+                        {
+                            latch.CountDown();
+                        }
+                        catch (...)
+                        {
+                            logger->Log(cppmicroservices::logservice::SeverityLevel::LOG_ERROR,
+                                        "latch.CountDown() threw an exception during "
+                                        "LatchScopeGuard cleanup in CCRegisteredState::Modified.",
+                                        std::current_exception());
+                        }
+                    });
+
+                std::lock_guard<std::recursive_mutex> lock(oneAtATimeMutex);
+                // If activation or deactivation won the race, skip the refresh.
+                // CCActiveState::Activate already updates registration properties
+                // after construction; after deactivation the latch Wait in
+                // WaitForTransitionTask happens before UnregisterService.
+                if (mgr.GetState()->GetValue() != service::component::runtime::dto::ComponentState::SATISFIED)
+                {
+                    return true;
+                }
+                mgr.SetRegistrationProperties();
+            }
+            return true;
+        }
 
         std::shared_ptr<ComponentInstance>
         CCRegisteredState::Activate(ComponentConfigurationImpl& mgr, cppmicroservices::Bundle const& clientBundle)

@@ -38,6 +38,7 @@
 #include "CoreBundleContext.h"
 #include "FrameworkPrivate.h"
 
+#include <algorithm>
 #include <cassert>
 #include <deque>
 #include <functional>
@@ -70,6 +71,7 @@ namespace cppmicroservices
     BundleRegistry::Init()
     {
         bundles.v.insert(std::make_pair(coreCtx->systemBundle->location, coreCtx->systemBundle));
+        bundles.nameToBundles[coreCtx->systemBundle->symbolicName].push_back(coreCtx->systemBundle);
     }
 
     void
@@ -78,6 +80,7 @@ namespace cppmicroservices
         auto l = bundles.Lock();
         US_UNUSED(l);
         bundles.v.clear();
+        bundles.nameToBundles.clear();
     }
 
     /*
@@ -374,6 +377,7 @@ namespace cppmicroservices
                 for (auto& b : installedBundles)
                 {
                     bundles.v.insert(std::make_pair(location, b.d));
+                    bundles.nameToBundles[b.d->symbolicName].push_back(b.d);
                 }
             }
 
@@ -407,6 +411,19 @@ namespace cppmicroservices
         {
             if (iter->second->id == id)
             {
+                // Remove only this bundle from the name index; other versions with the same symbolic
+                // name stay installed. Read the symbolic name before erasing, because erase
+                // invalidates iter.
+                auto nameIt = bundles.nameToBundles.find(iter->second->symbolicName);
+                if (nameIt != bundles.nameToBundles.end())
+                {
+                    auto& bs = nameIt->second;
+                    bs.erase(std::remove(bs.begin(), bs.end(), iter->second), bs.end());
+                    if (bs.empty())
+                    {
+                        bundles.nameToBundles.erase(nameIt);
+                    }
+                }
                 bundles.v.erase(iter);
                 return;
             }
@@ -448,26 +465,27 @@ namespace cppmicroservices
         return result;
     }
 
-    std::vector<std::shared_ptr<BundlePrivate>>
-    BundleRegistry::GetBundles(std::string const& name, BundleVersion const& version) const
+    std::shared_ptr<BundlePrivate>
+    BundleRegistry::GetBundle(std::string const& name, BundleVersion const& version) const
     {
         CheckIllegalState();
 
-        std::vector<std::shared_ptr<BundlePrivate>> res;
-
         auto l = bundles.Lock();
         US_UNUSED(l);
-
-        for (auto& p : bundles.v)
+        
+        auto it = bundles.nameToBundles.find(name);
+        if (it == bundles.nameToBundles.end())
         {
-            auto& b = p.second;
-            if (name == b->symbolicName && version == b->version)
+            return nullptr;
+        }
+        for (auto const& b : it->second)
+        {
+            if (version == b->version)
             {
-                res.push_back(b);
+                return b;
             }
         }
-
-        return res;
+        return nullptr;
     }
 
     std::vector<std::shared_ptr<BundlePrivate>>
@@ -515,6 +533,7 @@ namespace cppmicroservices
             {
                 auto impl = std::make_shared<BundlePrivate>(coreCtx, ba);
                 bundles.v.insert(std::make_pair(impl->location, impl));
+                bundles.nameToBundles[impl->symbolicName].push_back(impl);
             }
             catch (...)
             {

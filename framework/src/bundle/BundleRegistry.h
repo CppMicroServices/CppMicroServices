@@ -96,14 +96,14 @@ namespace cppmicroservices
         std::vector<std::shared_ptr<BundlePrivate>> GetBundles(std::string const& location) const;
 
         /**
-         * Get all bundles that have the specified bundle symbolic
+         * Get the bundle that has the specified bundle symbolic
          * name and version.
          *
          * @param name The symbolic name of bundle to get.
          * @param version The bundle version of bundle to get.
-         * @return Collection of BundleImpls.
+         * @return BundleImpls.
          */
-        std::vector<std::shared_ptr<BundlePrivate>> GetBundles(std::string const& name,
+        std::shared_ptr<BundlePrivate> GetBundle(std::string const& name,
                                                                BundleVersion const& version) const;
 
         /**
@@ -194,6 +194,7 @@ namespace cppmicroservices
         struct : MultiThreaded<>
         {
             BundleMap v;
+            std::unordered_map<std::string, std::vector<std::shared_ptr<BundlePrivate>>> nameToBundles;
         } bundles;
     };
 } // namespace cppmicroservices

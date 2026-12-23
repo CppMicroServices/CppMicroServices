@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <chrono>
 #include <cppmicroservices/Bundle.h>
 #include <cppmicroservices/BundleContext.h>
@@ -164,3 +165,61 @@ BENCHMARK_REGISTER_F(BundleInstallFixture, ConcurrentBundleInstall4Threads)->Use
 BENCHMARK_REGISTER_F(BundleInstallFixture, ConcurrentBundleInstallMaxThreads)->UseManualTime();
 BENCHMARK_REGISTER_F(BundleInstallFixture, ConcurrentBundleInstall1ThreadPerBundle)->UseManualTime();
 #endif
+
+// Installs N single-bundle files into one framework, then uninstalls them. Every install checks
+// whether a bundle with the same symbolic name and version is already installed, so this shows
+// how that lookup scales with the number of installed bundles.
+// US_MANY_BUNDLES_DIR must name a directory holding bundle_0.zip ... bundle_<N-1>.zip, each a zip
+// with one top-level directory bundle_<i>/ containing a manifest.json. Skipped if unset.
+static void
+InstallManyBundles(benchmark::State& state)
+{
+    using namespace std::chrono;
+
+    char const* dir = std::getenv("US_MANY_BUNDLES_DIR");
+    if (dir == nullptr)
+    {
+        state.SkipWithError("US_MANY_BUNDLES_DIR is not set");
+        return;
+    }
+    auto const n = static_cast<int>(state.range(0));
+    std::vector<std::string> paths;
+    for (int i = 0; i < n; ++i)
+    {
+        paths.push_back(std::string(dir) + "/bundle_" + std::to_string(i) + ".zip");
+    }
+
+    double installSeconds = 0;
+    double uninstallSeconds = 0;
+    for (auto _ : state)
+    {
+        auto framework = cppmicroservices::FrameworkFactory().NewFramework();
+        framework.Start();
+        auto context = framework.GetBundleContext();
+        std::vector<cppmicroservices::Bundle> bundles;
+        bundles.reserve(paths.size());
+
+        auto t0 = high_resolution_clock::now();
+        for (auto const& p : paths)
+        {
+            auto installed = context.InstallBundles(p);
+            bundles.insert(bundles.end(), installed.begin(), installed.end());
+        }
+        auto t1 = high_resolution_clock::now();
+        for (auto& b : bundles)
+        {
+            b.Uninstall();
+        }
+        auto t2 = high_resolution_clock::now();
+
+        installSeconds += duration<double>(t1 - t0).count();
+        uninstallSeconds += duration<double>(t2 - t1).count();
+        state.SetIterationTime(duration<double>(t2 - t0).count());
+
+        framework.Stop();
+        framework.WaitForStop(milliseconds::zero());
+    }
+    state.counters["install_ms"] = benchmark::Counter(installSeconds * 1000 / state.iterations());
+    state.counters["uninstall_ms"] = benchmark::Counter(uninstallSeconds * 1000 / state.iterations());
+}
+BENCHMARK(InstallManyBundles)->RangeMultiplier(2)->Range(500, 8000)->UseManualTime()->Unit(benchmark::kMillisecond);

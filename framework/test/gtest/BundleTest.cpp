@@ -935,6 +935,43 @@ TEST_F(BundleTest, TestUninstallOneOfTwoVersionsWithSameSymbolicName)
     ASSERT_EQ(1u, v1Again.size());
     EXPECT_EQ(BundleVersion(1, 0, 0), v1Again[0].GetVersion());
 }
+
+// TestBundleA and TestBundleADuplicate are different files that both contain TestBundleA at the same version.
+// Installing them from two threads at once must install exactly one: the duplicate check and the insert into the
+// registry happen under one lock hold, so both threads cannot pass the check before either inserts.
+TEST_F(BundleTest, TestConcurrentInstallOfSameNameAndVersionInstallsOne)
+{
+    for (int round = 0; round < 50; ++round)
+    {
+        auto fw = FrameworkFactory().NewFramework();
+        fw.Start();
+        auto ctx = fw.GetBundleContext();
+
+        std::promise<void> go;
+        auto goFuture = go.get_future().share();
+        auto install = [ctx, goFuture](std::string const& lib) mutable
+        {
+            goFuture.wait();
+            try
+            {
+                ctx.InstallBundles(LIB_PATH + util::DIR_SEP + US_LIB_PREFIX + lib + US_LIB_POSTFIX + US_LIB_EXT);
+                return 1;
+            }
+            catch (std::runtime_error const&)
+            {
+                return 0;
+            }
+        };
+        auto a = std::async(std::launch::async, install, "TestBundleA");
+        auto b = std::async(std::launch::async, install, "TestBundleADuplicate");
+        go.set_value();
+
+        ASSERT_EQ(1, a.get() + b.get()) << "round " << round;
+
+        fw.Stop();
+        fw.WaitForStop(std::chrono::seconds::zero());
+    }
+}
 #endif
 
 TEST_F(BundleTest, TestBundleStreamOperator)

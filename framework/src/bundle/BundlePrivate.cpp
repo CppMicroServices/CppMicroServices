@@ -793,13 +793,8 @@ namespace cppmicroservices
                                         + symbolicName + "(location=" + location + ").");
         }
 
-        auto existing = coreCtx->bundleRegistry.GetBundle(symbolicName, version);
-        if (existing)
-        {
-            throw std::invalid_argument("Bundle " + symbolicName + " (location=" + location
-                                        + "), a bundle with same symbolic name and version " + "is already installed ("
-                                        + symbolicName + ", " + version.ToString() + ")");
-        }
+        // Uniqueness of symbolic name and version is checked by BundleRegistry when the bundle is added, under the
+        // registry's lock, so that two concurrent installs of the same bundle cannot both succeed.
     }
 
     BundlePrivate::~BundlePrivate() = default;

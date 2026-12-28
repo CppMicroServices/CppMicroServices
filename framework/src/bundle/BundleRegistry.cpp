@@ -43,6 +43,7 @@
 #include <deque>
 #include <functional>
 #include <map>
+#include <stdexcept>
 
 namespace
 {
@@ -70,14 +71,31 @@ namespace cppmicroservices
     void
     BundleRegistry::Init()
     {
-        bundles.Add(coreCtx->systemBundle->location, coreCtx->systemBundle);
+        auto l = bundles.Lock();
+        US_UNUSED(l);
+        bundles.Add(coreCtx->systemBundle->location, { coreCtx->systemBundle });
     }
 
     void
-    BundleRegistry::BundleTable::Add(std::string const& location, std::shared_ptr<BundlePrivate> const& b)
+    BundleRegistry::BundleTable::Add(std::string const& location, std::vector<std::shared_ptr<BundlePrivate>> const& bs)
     {
-        byLocation.insert(std::make_pair(location, b));
-        byName[b->symbolicName].push_back(b);
+        // Check every bundle before inserting any, so a duplicate leaves the table unchanged. Bundles within bs
+        // cannot duplicate each other: they come from one file's top-level directories, which are unique, and a
+        // bundle's symbolic name is its directory name.
+        for (auto const& b : bs)
+        {
+            if (FindByNameAndVersion(b->symbolicName, b->version))
+            {
+                throw std::invalid_argument("Bundle " + b->symbolicName + " (location=" + b->location
+                                            + "), a bundle with same symbolic name and version is already installed ("
+                                            + b->symbolicName + ", " + b->version.ToString() + ")");
+            }
+        }
+        for (auto const& b : bs)
+        {
+            byLocation.insert(std::make_pair(location, b));
+            byName[b->symbolicName].push_back(b);
+        }
     }
 
     void
@@ -462,15 +480,19 @@ namespace cppmicroservices
                 installedBundles.emplace_back(MakeBundle(d));
             }
 
-            // For each bundle that we created, add into the map of location->bundle, completing the
-            // addition of the bundle into the registry with the given manifest.
+            // Add every bundle that we created to the registry in one step. Add throws, and adds nothing, if any of
+            // them has the same symbolic name and version as an installed bundle; the catch below then purges the
+            // archives.
             {
+                std::vector<std::shared_ptr<BundlePrivate>> newBundles;
+                newBundles.reserve(installedBundles.size());
+                for (auto const& b : installedBundles)
+                {
+                    newBundles.push_back(b.d);
+                }
                 auto l = bundles.Lock();
                 US_UNUSED(l);
-                for (auto& b : installedBundles)
-                {
-                    bundles.Add(location, b.d);
-                }
+                bundles.Add(location, newBundles);
             }
 
             // Now fire off the bundle event listeners.
@@ -521,16 +543,6 @@ namespace cppmicroservices
         return bundles.AtLocation(location);
     }
 
-    std::shared_ptr<BundlePrivate>
-    BundleRegistry::GetBundle(std::string const& name, BundleVersion const& version) const
-    {
-        CheckIllegalState();
-
-        auto l = bundles.Lock();
-        US_UNUSED(l);
-        return bundles.FindByNameAndVersion(name, version);
-    }
-
     std::vector<std::shared_ptr<BundlePrivate>>
     BundleRegistry::GetBundles() const
     {
@@ -569,7 +581,9 @@ namespace cppmicroservices
             try
             {
                 auto impl = std::make_shared<BundlePrivate>(coreCtx, ba);
-                bundles.Add(impl->location, impl);
+                auto bl = bundles.Lock();
+                US_UNUSED(bl);
+                bundles.Add(impl->location, { impl });
             }
             catch (...)
             {

@@ -97,16 +97,6 @@ namespace cppmicroservices
         std::vector<std::shared_ptr<BundlePrivate>> GetBundles(std::string const& location) const;
 
         /**
-         * Get the bundle that has the specified bundle symbolic
-         * name and version.
-         *
-         * @param name The symbolic name of bundle to get.
-         * @param version The bundle version of bundle to get.
-         * @return The matching BundlePrivate, or nullptr if no installed bundle has that symbolic name and version.
-         */
-        std::shared_ptr<BundlePrivate> GetBundle(std::string const& name, BundleVersion const& version) const;
-
-        /**
          * Get all known bundles.
          *
          * @return A list which is filled with all known bundles.
@@ -195,18 +185,25 @@ namespace cppmicroservices
         class BundleTable : public MultiThreaded<>
         {
           public:
-            void Add(std::string const& location, std::shared_ptr<BundlePrivate> const& b);
+            /**
+             * Adds all of bs at location, or none of them. Throws std::invalid_argument if any bundle in bs has
+             * the same symbolic name and version as an installed bundle. The check
+             * and the insert happen under the same lock hold, so two concurrent installs of the same symbolic name
+             * and version cannot both succeed.
+             */
+            void Add(std::string const& location, std::vector<std::shared_ptr<BundlePrivate>> const& bs);
             void Remove(std::string const& location, long id);
             void Clear();
 
             bool HasLocation(std::string const& location) const;
             std::vector<std::shared_ptr<BundlePrivate>> AtLocation(std::string const& location) const;
             std::shared_ptr<BundlePrivate> FindById(long id) const;
-            std::shared_ptr<BundlePrivate> FindByNameAndVersion(std::string const& name,
-                                                                BundleVersion const& version) const;
             std::vector<std::shared_ptr<BundlePrivate>> All() const;
 
           private:
+            std::shared_ptr<BundlePrivate> FindByNameAndVersion(std::string const& name,
+                                                                BundleVersion const& version) const;
+
             // Keyed by bundle location. One location can hold several bundles.
             std::multimap<std::string, std::shared_ptr<BundlePrivate>> byLocation;
 

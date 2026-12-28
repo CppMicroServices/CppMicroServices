@@ -891,6 +891,52 @@ TEST_F(BundleTest, TestBundleActivatorFailures)
 }
 #endif
 
+#if defined(US_BUILD_SHARED_LIBS)
+namespace
+{
+    // Installs the library libBase, overriding the manifest of its TestBundleA entry so that it has the given
+    // version. Both TestBundleA and TestBundleADuplicate contain a single entry named TestBundleA.
+    std::vector<Bundle>
+    InstallTestBundleAWithVersion(BundleContext ctx, std::string const& libBase, std::string const& version)
+    {
+        using ucimap = AnyMap::unordered_any_cimap;
+        ucimap manifest = {
+            {"bundle.symbolic_name", std::string("TestBundleA")},
+            {      "bundle.version",                     version},
+            {    "bundle.activator",                        true}
+        };
+        ucimap locationMap = {
+            {"TestBundleA", AnyMap(manifest)}
+        };
+        return ctx.InstallBundles(LIB_PATH + util::DIR_SEP + US_LIB_PREFIX + libBase + US_LIB_POSTFIX + US_LIB_EXT,
+                                  AnyMap(locationMap));
+    }
+} // namespace
+
+// Two bundles with the same symbolic name but different versions can be installed side by side, and uninstalling
+// one leaves the other registered under that name.
+TEST_F(BundleTest, TestUninstallOneOfTwoVersionsWithSameSymbolicName)
+{
+    auto v1 = InstallTestBundleAWithVersion(context, "TestBundleA", "1.0.0");
+    ASSERT_EQ(1u, v1.size());
+
+    // The name TestBundleA is already installed, but at version 1.0.0, so installing 2.0.0 must succeed.
+    auto v2 = InstallTestBundleAWithVersion(context, "TestBundleADuplicate", "2.0.0");
+    ASSERT_EQ(1u, v2.size());
+    EXPECT_EQ(BundleVersion(2, 0, 0), v2[0].GetVersion());
+
+    v1[0].Uninstall();
+
+    // Version 2.0.0 must still be found by name and version after version 1.0.0 is removed.
+    EXPECT_THROW(InstallTestBundleAWithVersion(context, "TestBundleA", "2.0.0"), std::runtime_error);
+
+    // Version 1.0.0 must no longer be found, so it can be installed again.
+    auto v1Again = InstallTestBundleAWithVersion(context, "TestBundleA", "1.0.0");
+    ASSERT_EQ(1u, v1Again.size());
+    EXPECT_EQ(BundleVersion(1, 0, 0), v1Again[0].GetVersion());
+}
+#endif
+
 TEST_F(BundleTest, TestBundleStreamOperator)
 {
     auto const bundle = InstallLib(context, "TestBundleA");

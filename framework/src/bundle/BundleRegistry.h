@@ -30,6 +30,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "BundleResourceContainer.h"
@@ -101,10 +102,9 @@ namespace cppmicroservices
          *
          * @param name The symbolic name of bundle to get.
          * @param version The bundle version of bundle to get.
-         * @return BundleImpls.
+         * @return The matching BundlePrivate, or nullptr if no installed bundle has that symbolic name and version.
          */
-        std::shared_ptr<BundlePrivate> GetBundle(std::string const& name,
-                                                               BundleVersion const& version) const;
+        std::shared_ptr<BundlePrivate> GetBundle(std::string const& name, BundleVersion const& version) const;
 
         /**
          * Get all known bundles.
@@ -130,8 +130,6 @@ namespace cppmicroservices
         void Load();
 
       private:
-        using BundleMap = std::multimap<std::string, std::shared_ptr<BundlePrivate>>;
-
         // don't allow copying the BundleRegistry.
         BundleRegistry(BundleRegistry const&) = delete;
         BundleRegistry& operator=(BundleRegistry const&) = delete;
@@ -188,13 +186,33 @@ namespace cppmicroservices
         CoreBundleContext* coreCtx;
 
         /**
-         * Table of all installed bundles in this framework.
-         * Key is the bundle location.
+         * Table of all installed bundles in this framework, indexed by location and by symbolic name.
+         *
+         * Every method requires the caller to hold the table's lock (bundles.Lock()). The lock is left to the
+         * caller so that several calls can run under one hold, for example adding all bundles from one location
+         * at once.
          */
-        struct : MultiThreaded<>
+        class BundleTable : public MultiThreaded<>
         {
-            BundleMap v;
-            std::unordered_map<std::string, std::vector<std::shared_ptr<BundlePrivate>>> nameToBundles;
+          public:
+            void Add(std::string const& location, std::shared_ptr<BundlePrivate> const& b);
+            void Remove(std::string const& location, long id);
+            void Clear();
+
+            bool HasLocation(std::string const& location) const;
+            std::vector<std::shared_ptr<BundlePrivate>> AtLocation(std::string const& location) const;
+            std::shared_ptr<BundlePrivate> FindById(long id) const;
+            std::shared_ptr<BundlePrivate> FindByNameAndVersion(std::string const& name,
+                                                                BundleVersion const& version) const;
+            std::vector<std::shared_ptr<BundlePrivate>> All() const;
+
+          private:
+            // Keyed by bundle location. One location can hold several bundles.
+            std::multimap<std::string, std::shared_ptr<BundlePrivate>> byLocation;
+
+            // Keyed by symbolic name; holds every installed version of that name, so FindByNameAndVersion scans
+            // only the k bundles that share the name instead of all installed bundles.
+            std::unordered_map<std::string, std::vector<std::shared_ptr<BundlePrivate>>> byName;
         } bundles;
     };
 } // namespace cppmicroservices

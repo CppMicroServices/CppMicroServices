@@ -176,7 +176,9 @@ InstallManyBundles(benchmark::State& state)
 {
     using namespace std::chrono;
 
-    char const* dir = std::getenv("US_MANY_BUNDLES_DIR");
+    // Read once on the benchmark thread before any framework threads exist, so the race that
+    // concurrency-mt-unsafe warns about cannot happen here.
+    char const* dir = std::getenv("US_MANY_BUNDLES_DIR"); // NOLINT(concurrency-mt-unsafe)
     if (dir == nullptr)
     {
         state.SkipWithError("US_MANY_BUNDLES_DIR is not set");
@@ -219,7 +221,8 @@ InstallManyBundles(benchmark::State& state)
         framework.Stop();
         framework.WaitForStop(milliseconds::zero());
     }
-    state.counters["install_ms"] = benchmark::Counter(installSeconds * 1000 / state.iterations());
-    state.counters["uninstall_ms"] = benchmark::Counter(uninstallSeconds * 1000 / state.iterations());
+    auto const iterations = static_cast<double>(state.iterations());
+    state.counters["install_ms"] = benchmark::Counter(installSeconds * 1000 / iterations);
+    state.counters["uninstall_ms"] = benchmark::Counter(uninstallSeconds * 1000 / iterations);
 }
 BENCHMARK(InstallManyBundles)->RangeMultiplier(2)->Range(500, 8000)->UseManualTime()->Unit(benchmark::kMillisecond);

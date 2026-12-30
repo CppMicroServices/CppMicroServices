@@ -7,6 +7,39 @@ The format is based on `Keep a Changelog <http://keepachangelog.com/>`_
 and this project adheres to `Semantic Versioning <http://semver.org/>`_.
 
 
+`v3.8.14 <https://github.com/cppmicroservices/cppmicroservices/tree/v3.8.14>`_ (2026-11-23)
+---------------------------------------------------------------------------------------------------------
+
+`Full Changelog <https://github.com/cppmicroservices/cppmicroservices/compare/v3.8.13...v3.8.14>`_
+
+Added
+-----
+- `[Core Framework] Enable Valgrind memory checks on Ubuntu ARM runners and improve required-configuration concurrency test synchronization. <https://github.com/CppMicroServices/CppMicroServices/pull/1282>`_
+
+Changed
+-------
+- `[Core Framework] Update the Windows ARM CI runner to use Visual Studio 2026. <https://github.com/CppMicroServices/CppMicroServices/pull/1291>`_
+
+Removed
+-------
+
+Deprecated
+----------
+
+
+Fixed
+-----
+- `[Core Framework] Fix JSON escaping of map keys, restore stream formatting after control-character escapes, and preserve quoting of non-string map keys in ToCPP output. <https://github.com/CppMicroServices/CppMicroServices/pull/1288>`_
+- `[Core Framework] Include missing -arch flags when embedding resources to fix macOS cross-building. <https://github.com/CppMicroServices/CppMicroServices/pull/1289>`_
+- `[Core Framework] Fix service tracker stalls when a service unregisters between retrieving initial references and initializing tracking. <https://github.com/CppMicroServices/CppMicroServices/pull/1292>`_
+- `[Declarative Services] Avoid std::out_of_range exceptions and erroneous binding error logs for references without injected binders. <https://github.com/CppMicroServices/CppMicroServices/pull/1293>`_
+- `[Declarative Services] Select the declared reference interface when binding and locating services that implement multiple interfaces. <https://github.com/CppMicroServices/CppMicroServices/pull/1290>`_
+- `[Testing] Reset static counters in AnyMove to prevent failures when repeating tests in the same process. <https://github.com/CppMicroServices/CppMicroServices/pull/1277>`_
+- `[Declarative Services] Prevent duplicate bind callbacks during concurrent activation and rebinding, and skip unbinding services that are not bound. <https://github.com/CppMicroServices/CppMicroServices/pull/1294>`_
+- `[Configuration Admin] Limit the activatorStopped lock scope to prevent deadlocks during shutdown. <https://github.com/CppMicroServices/CppMicroServices/pull/1295>`_
+- `[Core Framework] Fix null dereferences when comparing empty Any objects and make two empty Any objects compare equal. <https://github.com/CppMicroServices/CppMicroServices/pull/1296>`_
+
+
 `v3.8.13 <https://github.com/cppmicroservices/cppmicroservices/tree/3.8.13>`_ (2026-8-25)
 ---------------------------------------------------------------------------------------------------------
 

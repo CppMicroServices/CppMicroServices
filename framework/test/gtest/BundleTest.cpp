@@ -891,6 +891,89 @@ TEST_F(BundleTest, TestBundleActivatorFailures)
 }
 #endif
 
+#if defined(US_BUILD_SHARED_LIBS)
+namespace
+{
+    // Installs the library libBase, overriding the manifest of its TestBundleA entry so that it has the given
+    // version. Both TestBundleA and TestBundleADuplicate contain a single entry named TestBundleA.
+    std::vector<Bundle>
+    InstallTestBundleAWithVersion(BundleContext ctx, std::string const& libBase, std::string const& version)
+    {
+        using ucimap = AnyMap::unordered_any_cimap;
+        ucimap manifest = {
+            {"bundle.symbolic_name", std::string("TestBundleA")},
+            {      "bundle.version",                     version},
+            {    "bundle.activator",                        true}
+        };
+        ucimap locationMap = {
+            {"TestBundleA", AnyMap(manifest)}
+        };
+        return ctx.InstallBundles(LIB_PATH + util::DIR_SEP + US_LIB_PREFIX + libBase + US_LIB_POSTFIX + US_LIB_EXT,
+                                  AnyMap(locationMap));
+    }
+} // namespace
+
+// Two bundles with the same symbolic name but different versions can be installed side by side, and uninstalling
+// one leaves the other registered under that name.
+TEST_F(BundleTest, TestUninstallOneOfTwoVersionsWithSameSymbolicName)
+{
+    auto v1 = InstallTestBundleAWithVersion(context, "TestBundleA", "1.0.0");
+    ASSERT_EQ(1u, v1.size());
+
+    // The name TestBundleA is already installed, but at version 1.0.0, so installing 2.0.0 must succeed.
+    auto v2 = InstallTestBundleAWithVersion(context, "TestBundleADuplicate", "2.0.0");
+    ASSERT_EQ(1u, v2.size());
+    EXPECT_EQ(BundleVersion(2, 0, 0), v2[0].GetVersion());
+
+    v1[0].Uninstall();
+
+    // Version 2.0.0 must still be found by name and version after version 1.0.0 is removed.
+    EXPECT_THROW(InstallTestBundleAWithVersion(context, "TestBundleA", "2.0.0"), std::runtime_error);
+
+    // Version 1.0.0 must no longer be found, so it can be installed again.
+    auto v1Again = InstallTestBundleAWithVersion(context, "TestBundleA", "1.0.0");
+    ASSERT_EQ(1u, v1Again.size());
+    EXPECT_EQ(BundleVersion(1, 0, 0), v1Again[0].GetVersion());
+}
+
+// TestBundleA and TestBundleADuplicate are different files that both contain TestBundleA at the same version.
+// Installing them from two threads at once must install exactly one: the duplicate check and the insert into the
+// registry happen under one lock hold, so both threads cannot pass the check before either inserts.
+TEST_F(BundleTest, TestConcurrentInstallOfSameNameAndVersionInstallsOne)
+{
+    for (int round = 0; round < 50; ++round)
+    {
+        auto fw = FrameworkFactory().NewFramework();
+        fw.Start();
+        auto ctx = fw.GetBundleContext();
+
+        std::promise<void> go;
+        auto goFuture = go.get_future().share();
+        auto install = [ctx, goFuture](std::string const& lib) mutable
+        {
+            goFuture.wait();
+            try
+            {
+                ctx.InstallBundles(LIB_PATH + util::DIR_SEP + US_LIB_PREFIX + lib + US_LIB_POSTFIX + US_LIB_EXT);
+                return 1;
+            }
+            catch (std::runtime_error const&)
+            {
+                return 0;
+            }
+        };
+        auto a = std::async(std::launch::async, install, "TestBundleA");
+        auto b = std::async(std::launch::async, install, "TestBundleADuplicate");
+        go.set_value();
+
+        ASSERT_EQ(1, a.get() + b.get()) << "round " << round;
+
+        fw.Stop();
+        fw.WaitForStop(std::chrono::seconds::zero());
+    }
+}
+#endif
+
 TEST_F(BundleTest, TestBundleStreamOperator)
 {
     auto const bundle = InstallLib(context, "TestBundleA");

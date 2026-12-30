@@ -38,10 +38,12 @@
 #include "CoreBundleContext.h"
 #include "FrameworkPrivate.h"
 
+#include <algorithm>
 #include <cassert>
 #include <deque>
 #include <functional>
 #include <map>
+#include <stdexcept>
 
 namespace
 {
@@ -69,7 +71,125 @@ namespace cppmicroservices
     void
     BundleRegistry::Init()
     {
-        bundles.v.insert(std::make_pair(coreCtx->systemBundle->location, coreCtx->systemBundle));
+        auto l = bundles.Lock();
+        US_UNUSED(l);
+        bundles.Add(coreCtx->systemBundle->location, { coreCtx->systemBundle });
+    }
+
+    void
+    BundleRegistry::BundleTable::Add(std::string const& location, std::vector<std::shared_ptr<BundlePrivate>> const& bs)
+    {
+        // Check every bundle before inserting any, so a duplicate leaves the table unchanged. Bundles within bs
+        // cannot duplicate each other: they come from one file's top-level directories, which are unique, and a
+        // bundle's symbolic name is its directory name.
+        for (auto const& b : bs)
+        {
+            if (FindByNameAndVersion(b->symbolicName, b->version))
+            {
+                throw std::invalid_argument("Bundle " + b->symbolicName + " (location=" + b->location
+                                            + "), a bundle with same symbolic name and version is already installed ("
+                                            + b->symbolicName + ", " + b->version.ToString() + ")");
+            }
+        }
+        for (auto const& b : bs)
+        {
+            byLocation.insert(std::make_pair(location, b));
+            byName[b->symbolicName].push_back(b);
+        }
+    }
+
+    void
+    BundleRegistry::BundleTable::Remove(std::string const& location, long id)
+    {
+        auto range = byLocation.equal_range(location);
+        for (auto iter = range.first; iter != range.second; ++iter)
+        {
+            if (iter->second->id == id)
+            {
+                // Remove only this bundle from the name index; other versions with the same symbolic name stay
+                // installed. Do this before erasing from byLocation, because that erase invalidates iter.
+                auto nameIt = byName.find(iter->second->symbolicName);
+                if (nameIt != byName.end())
+                {
+                    auto& bs = nameIt->second;
+                    bs.erase(std::remove(bs.begin(), bs.end(), iter->second), bs.end());
+                    if (bs.empty())
+                    {
+                        byName.erase(nameIt);
+                    }
+                }
+                byLocation.erase(iter);
+                return;
+            }
+        }
+    }
+
+    void
+    BundleRegistry::BundleTable::Clear()
+    {
+        byLocation.clear();
+        byName.clear();
+    }
+
+    bool
+    BundleRegistry::BundleTable::HasLocation(std::string const& location) const
+    {
+        return byLocation.find(location) != byLocation.end();
+    }
+
+    std::vector<std::shared_ptr<BundlePrivate>>
+    BundleRegistry::BundleTable::AtLocation(std::string const& location) const
+    {
+        auto range = byLocation.equal_range(location);
+        std::vector<std::shared_ptr<BundlePrivate>> result;
+        std::transform(range.first,
+                       range.second,
+                       std::back_inserter(result),
+                       [](auto const& p) { return p.second; });
+        return result;
+    }
+
+    std::shared_ptr<BundlePrivate>
+    BundleRegistry::BundleTable::FindById(long id) const
+    {
+        for (auto const& p : byLocation)
+        {
+            if (p.second->id == id)
+            {
+                return p.second;
+            }
+        }
+        return nullptr;
+    }
+
+    std::shared_ptr<BundlePrivate>
+    BundleRegistry::BundleTable::FindByNameAndVersion(std::string const& name, BundleVersion const& version) const
+    {
+        auto it = byName.find(name);
+        if (it == byName.end())
+        {
+            return nullptr;
+        }
+        for (auto const& b : it->second)
+        {
+            if (version == b->version)
+            {
+                return b;
+            }
+        }
+        return nullptr;
+    }
+
+    std::vector<std::shared_ptr<BundlePrivate>>
+    BundleRegistry::BundleTable::All() const
+    {
+        std::vector<std::shared_ptr<BundlePrivate>> result;
+        result.reserve(byLocation.size());
+        std::transform(byLocation.begin(),
+                       byLocation.end(),
+                       std::back_inserter(result),
+                       [](auto const& p) { return p.second; });
+        return result;
     }
 
     void
@@ -77,7 +197,7 @@ namespace cppmicroservices
     {
         auto l = bundles.Lock();
         US_UNUSED(l);
-        bundles.v.clear();
+        bundles.Clear();
     }
 
     /*
@@ -116,18 +236,16 @@ namespace cppmicroservices
         auto l = bundles.Lock();
         US_UNUSED(l);
 
-        // access the found bundles range within the critical region
-        auto foundBundles = bundles.v.equal_range(location);
+        auto foundBundles = bundles.AtLocation(location);
 
         // First, get a BundleResourceContainer to work with. Either create a new one (if one hasn't been
         // made yet for this location), or use one from another BundleArchive at this location.
-        auto resourceContainer = (foundBundles.first == foundBundles.second
+        auto resourceContainer = (foundBundles.empty()
                                       ? std::make_shared<BundleResourceContainer>(location, bundleManifest)
-                                      : foundBundles.first->second->GetBundleArchive()->GetResourceContainer());
+                                      : foundBundles.front()->GetBundleArchive()->GetResourceContainer());
 
-        while (foundBundles.first != foundBundles.second)
+        for (auto const& installedBundlePrivate : foundBundles)
         {
-            auto installedBundlePrivate = foundBundles.first->second;
             alreadyInstalled.emplace_back(installedBundlePrivate->symbolicName);
             Bundle actualBundle;
             if (filter)
@@ -145,7 +263,6 @@ namespace cppmicroservices
             {
                 resultingBundles.push_back(actualBundle);
             }
-            ++foundBundles.first;
         }
         return resourceContainer;
     }
@@ -164,8 +281,9 @@ namespace cppmicroservices
         auto l = this->Lock();
         US_UNUSED(l);
 
-        // Search the multimap for the current bundle location
-        auto bundlesAtLocationRange = (bundles.Lock(), bundles.v.equal_range(location));
+        // Check whether any bundle is already installed at this location. The temporary lock is held only for
+        // this expression.
+        bool const alreadyAtLocation = (bundles.Lock(), bundles.HasLocation(location));
 
         /*
           If the bundle is already installed, then execute the regular
@@ -190,11 +308,7 @@ namespace cppmicroservices
             install procedure.
         */
 
-        /**
-         * safe to use these iterators to say 'there are already bundles here matching that location' but not to use
-         * them outside of the bundles.lock() critical region
-         */
-        if (bundlesAtLocationRange.first != bundlesAtLocationRange.second)
+        if (alreadyAtLocation)
         {
             l.UnLock();
             std::vector<Bundle> resultingBundles;
@@ -366,15 +480,19 @@ namespace cppmicroservices
                 installedBundles.emplace_back(MakeBundle(d));
             }
 
-            // For each bundle that we created, add into the map of location->bundle, completing the
-            // addition of the bundle into the registry with the given manifest.
+            // Add every bundle that we created to the registry in one step. Add throws, and adds nothing, if any of
+            // them has the same symbolic name and version as an installed bundle; the catch below then purges the
+            // archives.
             {
+                std::vector<std::shared_ptr<BundlePrivate>> newBundles;
+                newBundles.reserve(installedBundles.size());
+                for (auto const& b : installedBundles)
+                {
+                    newBundles.push_back(b.d);
+                }
                 auto l = bundles.Lock();
                 US_UNUSED(l);
-                for (auto& b : installedBundles)
-                {
-                    bundles.v.insert(std::make_pair(location, b.d));
-                }
+                bundles.Add(location, newBundles);
             }
 
             // Now fire off the bundle event listeners.
@@ -402,15 +520,7 @@ namespace cppmicroservices
     {
         auto l = bundles.Lock();
         US_UNUSED(l);
-        auto range = bundles.v.equal_range(location);
-        for (auto iter = range.first; iter != range.second; ++iter)
-        {
-            if (iter->second->id == id)
-            {
-                bundles.v.erase(iter);
-                return;
-            }
-        }
+        bundles.Remove(location, id);
     }
 
     std::shared_ptr<BundlePrivate>
@@ -420,15 +530,7 @@ namespace cppmicroservices
 
         auto l = bundles.Lock();
         US_UNUSED(l);
-
-        for (auto& m : bundles.v)
-        {
-            if (m.second->id == id)
-            {
-                return m.second;
-            }
-        }
-        return nullptr;
+        return bundles.FindById(id);
     }
 
     std::vector<std::shared_ptr<BundlePrivate>>
@@ -438,36 +540,7 @@ namespace cppmicroservices
 
         auto l = bundles.Lock();
         US_UNUSED(l);
-
-        auto range = bundles.v.equal_range(location);
-        std::vector<std::shared_ptr<BundlePrivate>> result;
-        std::transform(range.first,
-                       range.second,
-                       std::back_inserter(result),
-                       [](BundleMap::value_type const& p) { return p.second; });
-        return result;
-    }
-
-    std::vector<std::shared_ptr<BundlePrivate>>
-    BundleRegistry::GetBundles(std::string const& name, BundleVersion const& version) const
-    {
-        CheckIllegalState();
-
-        std::vector<std::shared_ptr<BundlePrivate>> res;
-
-        auto l = bundles.Lock();
-        US_UNUSED(l);
-
-        for (auto& p : bundles.v)
-        {
-            auto& b = p.second;
-            if (name == b->symbolicName && version == b->version)
-            {
-                res.push_back(b);
-            }
-        }
-
-        return res;
+        return bundles.AtLocation(location);
     }
 
     std::vector<std::shared_ptr<BundlePrivate>>
@@ -475,13 +548,7 @@ namespace cppmicroservices
     {
         auto l = bundles.Lock();
         US_UNUSED(l);
-
-        std::vector<std::shared_ptr<BundlePrivate>> result;
-        std::transform(bundles.v.begin(),
-                       bundles.v.end(),
-                       std::back_inserter(result),
-                       [](BundleMap::value_type const& p) { return p.second; });
-        return result;
+        return bundles.All();
     }
 
     std::vector<std::shared_ptr<BundlePrivate>>
@@ -492,12 +559,12 @@ namespace cppmicroservices
 
         auto l = bundles.Lock();
         US_UNUSED(l);
-        for (auto& b : bundles.v)
+        for (auto const& b : bundles.All())
         {
-            auto s = b.second->state.load();
+            auto s = b->state.load();
             if (s == Bundle::STATE_ACTIVE || s == Bundle::STATE_STARTING)
             {
-                result.push_back(b.second);
+                result.push_back(b);
             }
         }
         return result;
@@ -514,7 +581,9 @@ namespace cppmicroservices
             try
             {
                 auto impl = std::make_shared<BundlePrivate>(coreCtx, ba);
-                bundles.v.insert(std::make_pair(impl->location, impl));
+                auto bl = bundles.Lock();
+                US_UNUSED(bl);
+                bundles.Add(impl->location, { impl });
             }
             catch (...)
             {

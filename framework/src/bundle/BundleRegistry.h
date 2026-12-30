@@ -30,6 +30,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "BundleResourceContainer.h"
@@ -96,17 +97,6 @@ namespace cppmicroservices
         std::vector<std::shared_ptr<BundlePrivate>> GetBundles(std::string const& location) const;
 
         /**
-         * Get all bundles that have the specified bundle symbolic
-         * name and version.
-         *
-         * @param name The symbolic name of bundle to get.
-         * @param version The bundle version of bundle to get.
-         * @return Collection of BundleImpls.
-         */
-        std::vector<std::shared_ptr<BundlePrivate>> GetBundles(std::string const& name,
-                                                               BundleVersion const& version) const;
-
-        /**
          * Get all known bundles.
          *
          * @return A list which is filled with all known bundles.
@@ -130,8 +120,6 @@ namespace cppmicroservices
         void Load();
 
       private:
-        using BundleMap = std::multimap<std::string, std::shared_ptr<BundlePrivate>>;
-
         // don't allow copying the BundleRegistry.
         BundleRegistry(BundleRegistry const&) = delete;
         BundleRegistry& operator=(BundleRegistry const&) = delete;
@@ -188,12 +176,40 @@ namespace cppmicroservices
         CoreBundleContext* coreCtx;
 
         /**
-         * Table of all installed bundles in this framework.
-         * Key is the bundle location.
+         * Table of all installed bundles in this framework, indexed by location and by symbolic name.
+         *
+         * Every method requires the caller to hold the table's lock (bundles.Lock()). The lock is left to the
+         * caller so that several calls can run under one hold, for example adding all bundles from one location
+         * at once.
          */
-        struct : MultiThreaded<>
+        class BundleTable : public MultiThreaded<>
         {
-            BundleMap v;
+          public:
+            /**
+             * Adds all of bs at location, or none of them. Throws std::invalid_argument if any bundle in bs has
+             * the same symbolic name and version as an installed bundle. The check
+             * and the insert happen under the same lock hold, so two concurrent installs of the same symbolic name
+             * and version cannot both succeed.
+             */
+            void Add(std::string const& location, std::vector<std::shared_ptr<BundlePrivate>> const& bs);
+            void Remove(std::string const& location, long id);
+            void Clear();
+
+            bool HasLocation(std::string const& location) const;
+            std::vector<std::shared_ptr<BundlePrivate>> AtLocation(std::string const& location) const;
+            std::shared_ptr<BundlePrivate> FindById(long id) const;
+            std::vector<std::shared_ptr<BundlePrivate>> All() const;
+
+          private:
+            std::shared_ptr<BundlePrivate> FindByNameAndVersion(std::string const& name,
+                                                                BundleVersion const& version) const;
+
+            // Keyed by bundle location. One location can hold several bundles.
+            std::multimap<std::string, std::shared_ptr<BundlePrivate>> byLocation;
+
+            // Keyed by symbolic name; holds every installed version of that name, so FindByNameAndVersion scans
+            // only the k bundles that share the name instead of all installed bundles.
+            std::unordered_map<std::string, std::vector<std::shared_ptr<BundlePrivate>>> byName;
         } bundles;
     };
 } // namespace cppmicroservices

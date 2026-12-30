@@ -287,20 +287,6 @@ namespace cppmicroservices
                     // then update properties as bookkeeping.
                     Deactivate();
                 }
-
-                // These out-params are unused in this branch but are required by the
-                // UpdateMergedProperties interface which takes them as non-const bool references.
-                bool configWasSatisfied = false;
-                bool configNowSatisfied = false;
-                bool changeCountDifferent = false;
-                configManager->UpdateMergedProperties(notification.pid,
-                                                      notification.newProperties,
-                                                      notification.event,
-                                                      notification.newChangeCount,
-                                                      configWasSatisfied,
-                                                      configNowSatisfied,
-                                                      changeCountDifferent);
-                return;
             }
 
             bool configWasSatisfied = false;
